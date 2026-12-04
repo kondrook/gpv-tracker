@@ -92,7 +92,40 @@ fun GpvQueueScreen(
     var isLoading by remember { mutableStateOf(true) }
     var fromCache by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var activeDownloadId by remember { mutableStateOf<Long?>(null) }
+    var activeDownloadFile by remember { mutableStateOf<File?>(null) }
 
+    LaunchedEffect(Unit) {
+        val currentCode = getCurrentVersionCode(context)
+        availableRelease = checkGitHubRelease(currentVersionCode = currentCode)
+    }
+
+    ApkDownloadListener(
+        downloadId = activeDownloadId,
+        targetFile = activeDownloadFile,
+        onFinished = {
+            activeDownloadId = null
+            activeDownloadFile = null
+            availableRelease = null
+        }
+    )
+
+    availableRelease?.let { release ->
+        UpdateAvailableDialog(
+            release = release,
+            currentVersionName = getCurrentVersionName(context),
+            isDownloading = activeDownloadId != null,
+            onUpdateClick = {
+                val (id, file) = enqueueApkDownload(context, release)
+                activeDownloadId = id
+                activeDownloadFile = file
+            },
+            onDismiss = {
+                availableRelease = null
+            }
+        )
+    }
     fun applyLoadResult(result: ScheduleLoadResult) {
         days = result.days
         fromCache = result.fromCache

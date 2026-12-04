@@ -1,0 +1,372 @@
+package com.example.gpv
+
+import android.Manifest
+import android.content.Context
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+
+object PrefsKeys {
+    const val PREFS_NAME = "gpv_prefs"
+    const val SELECTED_QUEUE = "selected_queue"
+    const val SYNC_INTERVAL_MINUTES = "sync_interval_minutes"
+    const val NOTIFY_BEFORE_OUTAGE = "notify_before_outage"
+    const val NOTIFY_LEAD_MINUTES = "notify_lead_minutes"
+    const val NOTIFY_SCHEDULE_CHANGE = "notify_schedule_change"
+    const val THEME_MODE = "theme_mode"
+    const val PALETTE_ID = "palette_id"
+}
+
+data class AppSettings(
+    val selectedQueue: String?,
+    val syncIntervalMinutes: Int,
+    val notifyBeforeOutage: Boolean,
+    val notifyLeadMinutes: Int,
+    val notifyScheduleChange: Boolean,
+    val themeMode: String,
+    val paletteId: String
+)
+
+fun loadAppSettings(prefs: SharedPreferences): AppSettings {
+    return AppSettings(
+        selectedQueue = prefs.getString(PrefsKeys.SELECTED_QUEUE, null),
+        syncIntervalMinutes = prefs.getInt(PrefsKeys.SYNC_INTERVAL_MINUTES, 60),
+        notifyBeforeOutage = prefs.getBoolean(PrefsKeys.NOTIFY_BEFORE_OUTAGE, false),
+        notifyLeadMinutes = prefs.getInt(PrefsKeys.NOTIFY_LEAD_MINUTES, 30),
+        notifyScheduleChange = prefs.getBoolean(PrefsKeys.NOTIFY_SCHEDULE_CHANGE, false),
+        themeMode = prefs.getString(PrefsKeys.THEME_MODE, "system") ?: "system",
+        paletteId = prefs.getString(PrefsKeys.PALETTE_ID, "classic") ?: "classic"
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    availableQueues: List<String>,
+    settings: AppSettings,
+    onSettingsChanged: (AppSettings) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences(PrefsKeys.PREFS_NAME, Context.MODE_PRIVATE) }
+
+    var pendingToggleAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingToggleAction?.invoke()
+        }
+        pendingToggleAction = null
+    }
+
+    fun requestNotificationPermissionIfNeeded(onGranted: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val status = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+            if (status == PackageManager.PERMISSION_GRANTED) {
+                onGranted()
+            } else {
+                pendingToggleAction = onGranted
+                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            onGranted()
+        }
+    }
+
+    BackHandler(onBack = onBack)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = "Налаштування",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Назад"
+                        )
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            // 1. Очередь
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Моя черга",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Використовується для головного екрана, сповіщень та віджета",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (availableQueues.isEmpty()) {
+                    Text(
+                        text = "Список черг з'явиться після завантаження графіка",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        availableQueues.forEach { queue ->
+                            FilterChip(
+                                selected = queue == settings.selectedQueue,
+                                onClick = {
+                                    prefs.edit { putString(PrefsKeys.SELECTED_QUEUE, queue) }
+                                    onSettingsChanged(settings.copy(selectedQueue = queue))
+                                },
+                                label = { Text(queue) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 2. Тема и цветовая гамма графика
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Тема та кольори",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Режим оформлення та кольорова гама інтервалів",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                val themeOptions = listOf(
+                    "system" to "Авто",
+                    "light" to "Світла",
+                    "dark" to "Темна"
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    themeOptions.forEach { (mode, label) ->
+                        FilterChip(
+                            selected = settings.themeMode == mode,
+                            onClick = {
+                                prefs.edit { putString(PrefsKeys.THEME_MODE, mode) }
+                                onSettingsChanged(settings.copy(themeMode = mode))
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
+                val palettes = listOf(
+                    "classic" to "Класична",
+                    "contrast" to "Контрастна",
+                    "calm" to "Спокійна"
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    palettes.forEach { (id, label) ->
+                        FilterChip(
+                            selected = settings.paletteId == id,
+                            onClick = {
+                                prefs.edit { putString(PrefsKeys.PALETTE_ID, id) }
+                                onSettingsChanged(settings.copy(paletteId = id))
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 3. Период фонового обновления
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Фонове оновлення",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Як часто оновлювати кеш і віджет у фоні",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                val intervals = listOf(
+                    0 to "Вимкнено",
+                    30 to "30 хв",
+                    60 to "1 год",
+                    120 to "2 год"
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    intervals.forEach { (minutes, label) ->
+                        FilterChip(
+                            selected = settings.syncIntervalMinutes == minutes,
+                            onClick = {
+                                prefs.edit { putInt(PrefsKeys.SYNC_INTERVAL_MINUTES, minutes) }
+                                onSettingsChanged(settings.copy(syncIntervalMinutes = minutes))
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 4. Уведомления
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Сповіщення",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = "Попереджати про відключення",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = "Надсилати сповіщення перед початком знеструмлення",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.notifyBeforeOutage,
+                        onCheckedChange = { enable ->
+                            if (!enable) {
+                                prefs.edit { putBoolean(PrefsKeys.NOTIFY_BEFORE_OUTAGE, false) }
+                                onSettingsChanged(settings.copy(notifyBeforeOutage = false))
+                            } else {
+                                requestNotificationPermissionIfNeeded {
+                                    prefs.edit { putBoolean(PrefsKeys.NOTIFY_BEFORE_OUTAGE, true) }
+                                    onSettingsChanged(settings.copy(notifyBeforeOutage = true))
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (settings.notifyBeforeOutage) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "За скільки хвилин попереджати",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        val leadOptions = listOf(15, 30, 45, 60)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            leadOptions.forEach { mins ->
+                                FilterChip(
+                                    selected = settings.notifyLeadMinutes == mins,
+                                    onClick = {
+                                        prefs.edit { putInt(PrefsKeys.NOTIFY_LEAD_MINUTES, mins) }
+                                        onSettingsChanged(settings.copy(notifyLeadMinutes = mins))
+                                    },
+                                    label = { Text("$mins хв") }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = "Сповіщати про зміну графіка",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = "Якщо інтервали для вашої черги оновилися на сайті",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.notifyScheduleChange,
+                        onCheckedChange = { enable ->
+                            if (!enable) {
+                                prefs.edit { putBoolean(PrefsKeys.NOTIFY_SCHEDULE_CHANGE, false) }
+                                onSettingsChanged(settings.copy(notifyScheduleChange = false))
+                            } else {
+                                requestNotificationPermissionIfNeeded {
+                                    prefs.edit { putBoolean(PrefsKeys.NOTIFY_SCHEDULE_CHANGE, true) }
+                                    onSettingsChanged(settings.copy(notifyScheduleChange = true))
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}

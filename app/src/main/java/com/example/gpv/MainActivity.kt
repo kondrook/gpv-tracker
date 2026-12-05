@@ -25,6 +25,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.edit
@@ -37,13 +38,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            GpvAppRoot(url = GPV_SCHEDULE_URL)
+            GpvAppRoot()
         }
     }
 }
 
 @Composable
-private fun GpvAppRoot(url: String) {
+private fun GpvAppRoot() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PrefsKeys.PREFS_NAME, Context.MODE_PRIVATE) }
     val systemDark = isSystemInDarkTheme()
@@ -73,7 +74,7 @@ private fun GpvAppRoot(url: String) {
             color = MaterialTheme.colorScheme.background
         ) {
             GpvQueueScreen(
-                url = url,
+                url = GPV_SCHEDULE_URL,
                 appSettings = appSettings,
                 onSettingsChanged = { updated -> appSettings = updated },
                 palette = palette
@@ -82,7 +83,6 @@ private fun GpvAppRoot(url: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GpvQueueScreen(
     url: String,
@@ -237,6 +237,14 @@ fun GpvQueueScreen(
         Modifier
     }
 
+    val headerTitle = when {
+        currentDay != null && effectiveQueue.isNotBlank() ->
+            "${currentDay.dateTitle} | $effectiveQueue"
+        currentDay != null -> currentDay.dateTitle
+        effectiveQueue.isNotBlank() -> "черга $effectiveQueue"
+        else -> "ГПВ"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -244,6 +252,7 @@ fun GpvQueueScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         TopScheduleBar(
+            titleText = headerTitle,
             isLoading = isLoading,
             onRefresh = { loadData() },
             onOpenSettings = { showSettings = true }
@@ -312,13 +321,6 @@ fun GpvQueueScreen(
                             listState.scrollToItem(0)
                         }
                     }
-
-                    Text(
-                        text = "${currentDay.dateTitle} • черга $effectiveQueue",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
 
                     if (selectedDayIndex == 0) {
                         NextSwitchBanner(
@@ -416,6 +418,7 @@ fun GpvQueueScreen(
 
 @Composable
 private fun TopScheduleBar(
+    titleText: String,
     isLoading: Boolean,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit
@@ -426,9 +429,12 @@ private fun TopScheduleBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "Графік",
+            text = titleText,
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
 
         Row(

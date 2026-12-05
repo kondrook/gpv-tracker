@@ -3,55 +3,24 @@ package com.example.gpv
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalTime
 import java.util.concurrent.TimeUnit
 
 object GpvScheduler {
-    private const val UNIQUE_WORK_NAME = "gpv_background_sync"
-    const val CHANNEL_ID = "gpv_outage_alerts"
-
     fun syncSchedule(context: Context, intervalMinutes: Int) {
-        val workManager = WorkManager.getInstance(context)
-        if (intervalMinutes <= 0) {
-            workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
-            return
-        }
-
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-
-        val request = PeriodicWorkRequestBuilder<GpvSyncWorker>(
-            intervalMinutes.toLong(),
-            TimeUnit.MINUTES
-        )
-            .setConstraints(constraints)
-            .build()
-
-        workManager.enqueueUniquePeriodicWork(
-            UNIQUE_WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            request
-        )
+        GpvSyncWorker.syncSchedule(context, intervalMinutes)
     }
 }
 
@@ -61,130 +30,185 @@ class GpvSyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val prefs = applicationContext.getSharedPreferences(PrefsKeys.PREFS_NAME, Context.MODE_PRIVATE)
-        val settings = loadAppSettings(prefs)
-        val queue = settings.selectedQueue ?: return Result.success()
+        val context = applicationContext
+        val prefs = context.getSharedPreferences(PrefsKeys.PREFS_NAME, Context.MODE_PRIVATE)
+        val systemDark = (context.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val settings = loadAppSettings(prefs, defaultDark = systemDark)
 
-        val cacheFile = File(applicationContext.filesDir, "last_gpv.html")
-        val previousHtml = if (cacheFile.exists()) cacheFile.readText() else null
-
-        val freshHtml = try {
-            withContext(Dispatchers.IO) { fetchHtml(GPV_SCHEDULE_URL) }
-        } catch (_: Exception) {
-            return Result.retry()
-        }
-
-        val parsed = withContext(Dispatchers.Default) { parseHtml(freshHtml) }
-        if (parsed.isEmpty()) return Result.retry()
-
-        withContext(Dispatchers.IO) {
-            cacheFile.writeText(freshHtml)
-        }
-        GpvWidgetProvider.updateAllWidgets(applicationContext)
-
-        val today = parsed.first()
-        val newIntervals = today.queues[queue].orEmpty()
-        val serializedIntervals = newIntervals.joinToString(",")
-
-        // 1. Уведомление об изменении графика
-        val previousSnapshot = prefs.getString("last_schedule_snapshot", null)
-        val snapshotKey = "${today.dateTitle}|$queue|$serializedIntervals"
-        if (
-            previousHtml != null &&
-            previousSnapshot != null &&
-            previousSnapshot != snapshotKey &&
-            settings.notifyScheduleChange
-        ) {
-            val text = if (newIntervals.isEmpty()) {
-                "Для черги $queue (${today.dateTitle}) відключень не заплановано"
+        val cacheFile = File(context.filesDir, "last_gpv.html")
+        val previousTodayOutages = if (cacheFile.exists()) {
+            val prevQueue = settings.selectedQueue
+            if (!prevQueue.isNullOrBlank()) {
+                parseHtml(cacheFile.readText()).firstOrNull()?.queues?.get(prevQueue).orEmpty()
             } else {
-                "Черга $queue (${today.dateTitle}): ${newIntervals.joinToString(", ")}"
+                emptyList()
             }
-            sendNotification(
-                notificationId = 1001,
-                title = "Графік оновлено",
-                body = text
-            )
+        } else {
+            emptyList()
         }
-        prefs.edit { putString("last_schedule_snapshot", snapshotKey) }
 
-        // 2. Предупреждение за N минут до отключения
-        if (settings.notifyBeforeOutage) {
-            val now = LocalTime.now()
-            val nowMinutes = now.hour * 60 + now.minute
-            val timeline = withContext(Dispatchers.Default) { buildDayTimeline(newIntervals) }
+        val loadResult = loadScheduleDaysWithCache(url = GPV_SCHEDULE_URL, cacheFile = cacheFile)
+        val days = loadResult.days
+        val selectedQueue = settings.selectedQueue
 
-            val upcomingOutage = timeline.firstOrNull { slot ->
-                !slot.hasPower &&
-                        slot.startMinutes > nowMinutes &&
-                        (slot.startMinutes - nowMinutes) <= settings.notifyLeadMinutes
+        if (days.isNotEmpty() && !selectedQueue.isNullOrBlank()) {
+            val todayOutages = days.firstOrNull()?.queues?.get(selectedQueue).orEmpty()
+            val tomorrowOutages = days.getOrNull(1)?.queues?.get(selectedQueue)
+
+            if (
+                settings.notifyScheduleChange &&
+                !loadResult.fromCache &&
+                previousTodayOutages.isNotEmpty() &&
+                previousTodayOutages != todayOutages
+            ) {
+                showNotification(
+                    context = context,
+                    notificationId = NOTIFICATION_ID_SCHEDULE_CHANGED,
+                    title = "Графік оновлено • Черга $selectedQueue",
+                    text = if (todayOutages.isEmpty()) {
+                        "Відключень для вашої черги на сьогодні не зазначено"
+                    } else {
+                        "Нові інтервали відключень: ${todayOutages.joinToString(", ")}"
+                    }
+                )
             }
 
-            if (upcomingOutage != null) {
-                val minutesLeft = upcomingOutage.startMinutes - nowMinutes
-                val outageKey = "${today.dateTitle}|$queue|${upcomingOutage.rangeText}"
-                val lastNotifiedKey = prefs.getString("last_notified_outage_key", null)
+            if (settings.notifyBeforeOutage || settings.notifyBeforePowerOn) {
+                val extendedTimeline = buildExtendedTimeline(todayOutages, tomorrowOutages)
+                val now = LocalTime.now()
+                val nowMinutes = now.hour * 60 + now.minute
+                val leadMinutes = settings.notifyLeadMinutes.coerceAtLeast(1)
 
-                if (lastNotifiedKey != outageKey) {
-                    val startText = formatMinutes(upcomingOutage.startMinutes)
-                    sendNotification(
-                        notificationId = 1002,
-                        title = "Скоро відключення — черга $queue",
-                        body = "Без світла з $startText (через ${formatDuration(minutesLeft)}), інтервал ${upcomingOutage.rangeText}"
-                    )
-                    prefs.edit { putString("last_notified_outage_key", outageKey) }
+                if (settings.notifyBeforeOutage) {
+                    val upcomingOutage = extendedTimeline.firstOrNull { slot ->
+                        !slot.hasPower &&
+                                slot.startMinutes > nowMinutes &&
+                                (slot.startMinutes - nowMinutes) <= leadMinutes
+                    }
+
+                    if (upcomingOutage != null) {
+                        val minutesUntilOutage = upcomingOutage.startMinutes - nowMinutes
+                        val startLabel = formatExtendedEndTime(upcomingOutage.startMinutes)
+                        val endLabel = formatExtendedEndTime(upcomingOutage.endMinutes)
+                        val lastNotifiedKey = prefs.getString(PrefsKeys.LAST_NOTIFIED_OUTAGE_KEY, null)
+                        val currentKey = "${days.first().dateTitle}|$selectedQueue|${upcomingOutage.startMinutes}-${upcomingOutage.endMinutes}"
+
+                        if (lastNotifiedKey != currentKey) {
+                            prefs.edit().putString(PrefsKeys.LAST_NOTIFIED_OUTAGE_KEY, currentKey).apply()
+                            showNotification(
+                                context = context,
+                                notificationId = NOTIFICATION_ID_UPCOMING_OUTAGE,
+                                title = "Скоро відключення • Черга $selectedQueue",
+                                text = "Через ${formatDuration(minutesUntilOutage)} ($startLabel–$endLabel)"
+                            )
+                        }
+                    }
+                }
+
+                if (settings.notifyBeforePowerOn) {
+                    val upcomingPowerOn = extendedTimeline.firstOrNull { slot ->
+                        slot.hasPower &&
+                                slot.startMinutes > nowMinutes &&
+                                (slot.startMinutes - nowMinutes) <= leadMinutes
+                    }
+
+                    if (upcomingPowerOn != null) {
+                        val minutesUntilPowerOn = upcomingPowerOn.startMinutes - nowMinutes
+                        val startLabel = formatExtendedEndTime(upcomingPowerOn.startMinutes)
+                        val endLabel = formatExtendedEndTime(upcomingPowerOn.endMinutes)
+                        val lastNotifiedKey = prefs.getString(PrefsKeys.LAST_NOTIFIED_POWER_ON_KEY, null)
+                        val currentKey = "${days.first().dateTitle}|$selectedQueue|on|${upcomingPowerOn.startMinutes}-${upcomingPowerOn.endMinutes}"
+
+                        if (lastNotifiedKey != currentKey) {
+                            prefs.edit().putString(PrefsKeys.LAST_NOTIFIED_POWER_ON_KEY, currentKey).apply()
+                            showNotification(
+                                context = context,
+                                notificationId = NOTIFICATION_ID_UPCOMING_POWER_ON,
+                                title = "Скоро ввімкнуть світло • Черга $selectedQueue",
+                                text = "Через ${formatDuration(minutesUntilPowerOn)} (з $startLabel до $endLabel)"
+                            )
+                        }
+                    }
                 }
             }
         }
 
+        GpvWidgetProvider.updateAllWidgets(context)
         return Result.success()
     }
 
-    private fun sendNotification(notificationId: Int, title: String, body: String) {
+    private fun showNotification(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        text: String
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
-                applicationContext,
+                context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) return
         }
 
-        createNotificationChannelIfNeeded()
+        ensureNotificationChannel(context)
 
-        val openAppIntent = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            applicationContext,
-            notificationId,
-            openAppIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val notification = NotificationCompat.Builder(applicationContext, GpvScheduler.CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .build()
 
-        NotificationManagerCompat.from(applicationContext).notify(notificationId, notification)
+        NotificationManagerCompat.from(context).notify(notificationId, notification)
     }
 
-    private fun createNotificationChannelIfNeeded() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                GpvScheduler.CHANNEL_ID,
-                "Сповіщення про графік",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Попередження про відключення та оновлення графіка"
+    companion object {
+        const val CHANNEL_ID = "gpv_alerts_channel"
+        const val UNIQUE_WORK_NAME = "gpv_background_sync_work"
+        private const val NOTIFICATION_ID_UPCOMING_OUTAGE = 1001
+        private const val NOTIFICATION_ID_SCHEDULE_CHANGED = 1002
+        private const val NOTIFICATION_ID_UPCOMING_POWER_ON = 1003
+
+        fun ensureNotificationChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val existing = manager.getNotificationChannel(CHANNEL_ID)
+                if (existing == null) {
+                    val channel = NotificationChannel(
+                        CHANNEL_ID,
+                        "Сповіщення ГПВ",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                    ).apply {
+                        description = "Нагадування про відключення світла та оновлення графіка"
+                    }
+                    manager.createNotificationChannel(channel)
+                }
             }
-            val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
+        }
+
+        fun syncSchedule(context: Context, intervalMinutes: Int) {
+            val workManager = WorkManager.getInstance(context)
+            if (intervalMinutes <= 0) {
+                workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
+                return
+            }
+
+            val repeatInterval = intervalMinutes.coerceAtLeast(15).toLong()
+            val request = PeriodicWorkRequestBuilder<GpvSyncWorker>(
+                repeatInterval,
+                TimeUnit.MINUTES
+            ).build()
+
+            workManager.enqueueUniquePeriodicWork(
+                UNIQUE_WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request
+            )
         }
     }
 }

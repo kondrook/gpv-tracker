@@ -30,7 +30,7 @@ fun NextSwitchBanner(
 
     val remaining = (currentSlot.endMinutes - nowMinutes).coerceAtLeast(0)
     val durationText = formatDuration(remaining)
-    val endTimeText = formatMinutes(currentSlot.endMinutes)
+    val endTimeText = formatExtendedEndTime(currentSlot.endMinutes)
     val message = if (currentSlot.hasPower) {
         "Світло ще $durationText (до $endTimeText)"
     } else {

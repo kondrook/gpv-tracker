@@ -2,12 +2,12 @@ package com.example.gpv
 
 import android.Manifest
 import android.content.Context
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,40 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 
-object PrefsKeys {
-    const val PREFS_NAME = "gpv_prefs"
-    const val SELECTED_QUEUE = "selected_queue"
-    const val SYNC_INTERVAL_MINUTES = "sync_interval_minutes"
-    const val NOTIFY_BEFORE_OUTAGE = "notify_before_outage"
-    const val NOTIFY_LEAD_MINUTES = "notify_lead_minutes"
-    const val NOTIFY_SCHEDULE_CHANGE = "notify_schedule_change"
-    const val THEME_MODE = "theme_mode"
-    const val PALETTE_ID = "palette_id"
-}
-
-data class AppSettings(
-    val selectedQueue: String?,
-    val syncIntervalMinutes: Int,
-    val notifyBeforeOutage: Boolean,
-    val notifyLeadMinutes: Int,
-    val notifyScheduleChange: Boolean,
-    val themeMode: String,
-    val paletteId: String
-)
-
-fun loadAppSettings(prefs: SharedPreferences): AppSettings {
-    return AppSettings(
-        selectedQueue = prefs.getString(PrefsKeys.SELECTED_QUEUE, null),
-        syncIntervalMinutes = prefs.getInt(PrefsKeys.SYNC_INTERVAL_MINUTES, 60),
-        notifyBeforeOutage = prefs.getBoolean(PrefsKeys.NOTIFY_BEFORE_OUTAGE, false),
-        notifyLeadMinutes = prefs.getInt(PrefsKeys.NOTIFY_LEAD_MINUTES, 30),
-        notifyScheduleChange = prefs.getBoolean(PrefsKeys.NOTIFY_SCHEDULE_CHANGE, false),
-        themeMode = prefs.getString(PrefsKeys.THEME_MODE, "system") ?: "system",
-        paletteId = prefs.getString(PrefsKeys.PALETTE_ID, "classic") ?: "classic"
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     availableQueues: List<String>,
@@ -66,6 +33,32 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PrefsKeys.PREFS_NAME, Context.MODE_PRIVATE) }
+    var showCustomColors by remember { mutableStateOf(false) }
+
+    val isDarkEffective = when (settings.themeMode) {
+        "dark" -> true
+        "light" -> false
+        else -> isSystemInDarkTheme()
+    }
+
+    if (showCustomColors) {
+        CustomColorsScreen(
+            initialColors = settings.customColors,
+            isDarkTheme = isDarkEffective,
+            onSave = { newCustom ->
+                val updated = settings.copy(
+                    paletteId = "custom",
+                    customColors = newCustom
+                )
+                saveAppSettings(context, updated)
+                onSettingsChanged(updated)
+                GpvWidgetProvider.updateAllWidgets(context)
+                showCustomColors = false
+            },
+            onBack = { showCustomColors = false }
+        )
+        return
+    }
 
     var pendingToggleAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -155,6 +148,7 @@ fun SettingsScreen(
                                 onClick = {
                                     prefs.edit { putString(PrefsKeys.SELECTED_QUEUE, queue) }
                                     onSettingsChanged(settings.copy(selectedQueue = queue))
+                                    GpvWidgetProvider.updateAllWidgets(context)
                                 },
                                 label = { Text(queue) }
                             )
@@ -193,6 +187,7 @@ fun SettingsScreen(
                             onClick = {
                                 prefs.edit { putString(PrefsKeys.THEME_MODE, mode) }
                                 onSettingsChanged(settings.copy(themeMode = mode))
+                                GpvWidgetProvider.updateAllWidgets(context)
                             },
                             label = { Text(label) }
                         )
@@ -200,9 +195,10 @@ fun SettingsScreen(
                 }
 
                 val palettes = listOf(
+                    "calm" to "Спокійна",
                     "classic" to "Класична",
                     "contrast" to "Контрастна",
-                    "calm" to "Спокійна"
+                    "custom" to "Свої кольори"
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -214,10 +210,18 @@ fun SettingsScreen(
                             onClick = {
                                 prefs.edit { putString(PrefsKeys.PALETTE_ID, id) }
                                 onSettingsChanged(settings.copy(paletteId = id))
+                                GpvWidgetProvider.updateAllWidgets(context)
                             },
                             label = { Text(label) }
                         )
                     }
+                }
+
+                OutlinedButton(
+                    onClick = { showCustomColors = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Налаштувати свої кольори...")
                 }
             }
 
@@ -305,7 +309,43 @@ fun SettingsScreen(
                     )
                 }
 
-                if (settings.notifyBeforeOutage) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = "Попереджати про включення",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = "Надсилати сповіщення перед відновленням світла",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.notifyBeforePowerOn,
+                        onCheckedChange = { enable ->
+                            if (!enable) {
+                                prefs.edit { putBoolean(PrefsKeys.NOTIFY_BEFORE_POWER_ON, false) }
+                                onSettingsChanged(settings.copy(notifyBeforePowerOn = false))
+                            } else {
+                                requestNotificationPermissionIfNeeded {
+                                    prefs.edit { putBoolean(PrefsKeys.NOTIFY_BEFORE_POWER_ON, true) }
+                                    onSettingsChanged(settings.copy(notifyBeforePowerOn = true))
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (settings.notifyBeforeOutage || settings.notifyBeforePowerOn) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "За скільки хвилин попереджати",

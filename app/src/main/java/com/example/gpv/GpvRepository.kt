@@ -77,6 +77,7 @@ fun isHalfSwitching(timeline: List<TimelineSlot>, startMin: Int, endMin: Int): B
         maxOf(switchStart, startMin) < minOf(switchEnd, endMin)
     }
 }
+
 fun formatDuration(totalMinutes: Int): String {
     val hours = totalMinutes / 60
     val minutes = totalMinutes % 60
@@ -84,6 +85,52 @@ fun formatDuration(totalMinutes: Int): String {
         hours > 0 && minutes > 0 -> "$hours год $minutes хв"
         hours > 0 -> "$hours год"
         else -> "$minutes хв"
+    }
+}
+
+fun mergeContinuousSlots(slots: List<TimelineSlot>): List<TimelineSlot> {
+    if (slots.isEmpty()) return emptyList()
+    val merged = mutableListOf<TimelineSlot>()
+    for (slot in slots) {
+        val last = merged.lastOrNull()
+        if (last != null && last.hasPower == slot.hasPower && last.endMinutes == slot.startMinutes) {
+            merged[merged.lastIndex] = TimelineSlot(
+                startMinutes = last.startMinutes,
+                endMinutes = slot.endMinutes,
+                rangeText = "${formatMinutes(last.startMinutes)}–${formatMinutes(slot.endMinutes)}",
+                hasPower = last.hasPower
+            )
+        } else {
+            merged.add(slot)
+        }
+    }
+    return merged
+}
+
+fun buildExtendedTimeline(
+    todayOutages: List<String>,
+    tomorrowOutages: List<String>?
+): List<TimelineSlot> {
+    val todaySlots = buildDayTimeline(todayOutages)
+    if (tomorrowOutages == null) return todaySlots
+
+    val tomorrowSlots = buildDayTimeline(tomorrowOutages).map { slot ->
+        TimelineSlot(
+            startMinutes = slot.startMinutes + 1440,
+            endMinutes = slot.endMinutes + 1440,
+            rangeText = slot.rangeText,
+            hasPower = slot.hasPower
+        )
+    }
+
+    return mergeContinuousSlots(todaySlots + tomorrowSlots)
+}
+
+fun formatExtendedEndTime(endMinutes: Int): String {
+    return if (endMinutes > 1440) {
+        "${formatMinutes(endMinutes - 1440)} завтра"
+    } else {
+        formatMinutes(endMinutes)
     }
 }
 

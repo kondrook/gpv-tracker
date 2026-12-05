@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,7 +21,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -28,6 +31,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalTime
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,7 +46,8 @@ class MainActivity : ComponentActivity() {
 private fun GpvAppRoot(url: String) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PrefsKeys.PREFS_NAME, Context.MODE_PRIVATE) }
-    var appSettings by remember { mutableStateOf(loadAppSettings(prefs)) }
+    val systemDark = isSystemInDarkTheme()
+    var appSettings by remember { mutableStateOf(loadAppSettings(prefs, defaultDark = systemDark)) }
 
     LaunchedEffect(appSettings.syncIntervalMinutes) {
         GpvScheduler.syncSchedule(context, appSettings.syncIntervalMinutes)
@@ -51,11 +56,15 @@ private fun GpvAppRoot(url: String) {
     val isDark = when (appSettings.themeMode) {
         "dark" -> true
         "light" -> false
-        else -> isSystemInDarkTheme()
+        else -> systemDark
     }
     val colorScheme = if (isDark) darkColorScheme() else lightColorScheme()
-    val palette = remember(appSettings.paletteId, isDark) {
-        resolveSchedulePalette(appSettings.paletteId, isDark)
+    val palette = remember(appSettings.paletteId, appSettings.customColors, isDark) {
+        resolveSchedulePalette(
+            paletteId = appSettings.paletteId,
+            darkTheme = isDark,
+            customColors = appSettings.customColors
+        )
     }
 
     MaterialTheme(colorScheme = colorScheme) {
@@ -92,6 +101,7 @@ fun GpvQueueScreen(
     var isLoading by remember { mutableStateOf(true) }
     var fromCache by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+
     var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
     var activeDownloadId by remember { mutableStateOf<Long?>(null) }
     var activeDownloadFile by remember { mutableStateOf<File?>(null) }
@@ -126,6 +136,7 @@ fun GpvQueueScreen(
             }
         )
     }
+
     fun applyLoadResult(result: ScheduleLoadResult) {
         days = result.days
         fromCache = result.fromCache
@@ -141,6 +152,7 @@ fun GpvQueueScreen(
         } else {
             selectedDayIndex = 0
         }
+        GpvWidgetProvider.updateAllWidgets(context)
     }
 
     fun loadData() {
@@ -187,6 +199,44 @@ fun GpvQueueScreen(
         )
     }
 
+    val swipeThresholdPx = with(LocalDensity.current) { 80.dp.toPx() }
+    var dragAccumX by remember { mutableFloatStateOf(0f) }
+    var dragAccumY by remember { mutableFloatStateOf(0f) }
+
+    val daySwipeModifier = if (days.size >= 2) {
+        Modifier.pointerInput(days.size, selectedDayIndex) {
+            detectHorizontalDragGestures(
+                onDragStart = {
+                    dragAccumX = 0f
+                    dragAccumY = 0f
+                },
+                onHorizontalDrag = { change, dragAmount ->
+                    dragAccumX += dragAmount
+                    dragAccumY += abs(change.position.y - change.previousPosition.y)
+                },
+                onDragEnd = {
+                    val isHorizontalIntent = abs(dragAccumX) > swipeThresholdPx &&
+                            abs(dragAccumX) > dragAccumY * 1.25f
+                    if (isHorizontalIntent) {
+                        if (dragAccumX < 0f && selectedDayIndex < days.lastIndex) {
+                            selectedDayIndex += 1
+                        } else if (dragAccumX > 0f && selectedDayIndex > 0) {
+                            selectedDayIndex -= 1
+                        }
+                    }
+                    dragAccumX = 0f
+                    dragAccumY = 0f
+                },
+                onDragCancel = {
+                    dragAccumX = 0f
+                    dragAccumY = 0f
+                }
+            )
+        }
+    } else {
+        Modifier
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -218,123 +268,142 @@ fun GpvQueueScreen(
             Spacer(modifier = Modifier.height(10.dp))
         }
 
-        when {
-            isLoading && days.isEmpty() -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            }
-            errorText != null && days.isEmpty() -> {
-                Text(text = "Помилка: $errorText", color = MaterialTheme.colorScheme.error)
-            }
-            currentDay != null -> {
-                val outageIntervals = currentDay.queues[effectiveQueue].orEmpty()
-                val timeline = remember(outageIntervals) { buildDayTimeline(outageIntervals) }
-                val listState = rememberLazyListState()
-
-                LaunchedEffect(timeline, selectedDayIndex, effectiveQueue) {
-                    if (selectedDayIndex == 0 && timeline.isNotEmpty()) {
-                        val activeIndex = timeline.indexOfFirst { slot ->
-                            nowMinutes in slot.startMinutes until slot.endMinutes
-                        }
-                        if (activeIndex >= 0) {
-                            listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
-                        }
-                    } else if (selectedDayIndex != 0 && timeline.isNotEmpty()) {
-                        listState.scrollToItem(0)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .then(daySwipeModifier)
+        ) {
+            when {
+                isLoading && days.isEmpty() -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
                     }
                 }
+                errorText != null && days.isEmpty() -> {
+                    Text(text = "Помилка: $errorText", color = MaterialTheme.colorScheme.error)
+                }
+                currentDay != null -> {
+                    val outageIntervals = currentDay.queues[effectiveQueue].orEmpty()
+                    val timeline = remember(outageIntervals) { buildDayTimeline(outageIntervals) }
+                    val tomorrowIntervals = if (selectedDayIndex == 0) {
+                        days.getOrNull(1)?.queues?.get(effectiveQueue)
+                    } else {
+                        null
+                    }
+                    val bannerTimeline = remember(outageIntervals, tomorrowIntervals, selectedDayIndex) {
+                        if (selectedDayIndex == 0) {
+                            buildExtendedTimeline(outageIntervals, tomorrowIntervals)
+                        } else {
+                            timeline
+                        }
+                    }
+                    val listState = rememberLazyListState()
 
-                Text(
-                    text = "${currentDay.dateTitle} • черга $effectiveQueue",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+                    LaunchedEffect(timeline, selectedDayIndex, effectiveQueue) {
+                        if (selectedDayIndex == 0 && timeline.isNotEmpty()) {
+                            val activeIndex = timeline.indexOfFirst { slot ->
+                                nowMinutes in slot.startMinutes until slot.endMinutes
+                            }
+                            if (activeIndex >= 0) {
+                                listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
+                            }
+                        } else if (selectedDayIndex != 0 && timeline.isNotEmpty()) {
+                            listState.scrollToItem(0)
+                        }
+                    }
 
-                if (selectedDayIndex == 0) {
-                    NextSwitchBanner(
-                        timeline = timeline,
-                        nowMinutes = nowMinutes,
-                        palette = palette
+                    Text(
+                        text = "${currentDay.dateTitle} • черга $effectiveQueue",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                }
 
-                HourGrid24(
-                    timeline = timeline,
-                    nowMinutes = if (selectedDayIndex == 0) nowMinutes else -1,
-                    palette = palette,
-                    onHourClick = { hour ->
-                        val targetMinutes = hour * 60 + 15
-                        val targetIndex = timeline.indexOfFirst { slot ->
-                            targetMinutes in slot.startMinutes until slot.endMinutes
-                        }
-                        if (targetIndex >= 0) {
-                            scope.launch {
-                                listState.animateScrollToItem((targetIndex - 1).coerceAtLeast(0))
+                    if (selectedDayIndex == 0) {
+                        NextSwitchBanner(
+                            timeline = bannerTimeline,
+                            nowMinutes = nowMinutes,
+                            palette = palette
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    HourGrid24(
+                        timeline = timeline,
+                        nowMinutes = if (selectedDayIndex == 0) nowMinutes else -1,
+                        palette = palette,
+                        onHourClick = { hour ->
+                            val targetMinutes = hour * 60 + 15
+                            val targetIndex = timeline.indexOfFirst { slot ->
+                                targetMinutes in slot.startMinutes until slot.endMinutes
+                            }
+                            if (targetIndex >= 0) {
+                                scope.launch {
+                                    listState.animateScrollToItem((targetIndex - 1).coerceAtLeast(0))
+                                }
                             }
                         }
-                    }
-                )
+                    )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                PullToRefreshBox(
-                    isRefreshing = isLoading,
-                    onRefresh = { loadData() },
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    PullToRefreshBox(
+                        isRefreshing = isLoading,
+                        onRefresh = { loadData() },
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(timeline) { _, slot ->
-                            val isNow = selectedDayIndex == 0 &&
-                                    nowMinutes in slot.startMinutes until slot.endMinutes
-                            val isPastSlot = selectedDayIndex == 0 && slot.endMinutes <= nowMinutes
-                            val cardAlpha = if (isPastSlot) 0.45f else 1f
-                            val bgColor = if (slot.hasPower) palette.powerOnBg else palette.powerOffBg
-                            val fgColor = if (slot.hasPower) palette.powerOnText else palette.powerOffText
-                            val statusLabel = if (slot.hasPower) "Світло" else "Без світла"
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(timeline) { _, slot ->
+                                val isNow = selectedDayIndex == 0 &&
+                                        nowMinutes in slot.startMinutes until slot.endMinutes
+                                val isPastSlot = selectedDayIndex == 0 && slot.endMinutes <= nowMinutes
+                                val cardAlpha = if (isPastSlot) 0.45f else 1f
+                                val bgColor = if (slot.hasPower) palette.powerOnBg else palette.powerOffBg
+                                val fgColor = if (slot.hasPower) palette.powerOnText else palette.powerOffText
+                                val statusLabel = if (slot.hasPower) "Світло" else "Без світла"
 
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .alpha(cardAlpha),
-                                border = if (isNow) BorderStroke(4.dp, palette.nowBorder) else null,
-                                colors = CardDefaults.cardColors(
-                                    containerColor = bgColor,
-                                    contentColor = fgColor
-                                )
-                            ) {
-                                Row(
+                                Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .alpha(cardAlpha),
+                                    border = if (isNow) BorderStroke(4.dp, palette.nowBorder) else null,
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = bgColor,
+                                        contentColor = fgColor
+                                    )
                                 ) {
-                                    Column {
-                                        Text(
-                                            text = slot.rangeText,
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        if (isNow) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
                                             Text(
-                                                text = "Зараз",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                text = slot.rangeText,
+                                                style = MaterialTheme.typography.headlineSmall,
                                                 fontWeight = FontWeight.Bold
                                             )
+                                            if (isNow) {
+                                                Text(
+                                                    text = "Зараз",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
+                                        Text(
+                                            text = statusLabel,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
-                                    Text(
-                                        text = statusLabel,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
                                 }
                             }
                         }

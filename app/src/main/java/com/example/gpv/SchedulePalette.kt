@@ -13,7 +13,35 @@ data class SchedulePalette(
     val mixedHalfText: Color
 )
 
-fun resolveSchedulePalette(paletteId: String, darkTheme: Boolean): SchedulePalette {
+fun resolveSchedulePalette(
+    paletteId: String,
+    darkTheme: Boolean,
+    customColors: CustomPaletteColors? = null
+): SchedulePalette {
+    if (paletteId == "custom") {
+        val c = customColors ?: defaultCalmCustomColors(darkTheme)
+        val onBgInt = c.powerOnBg.toInt()
+        val offBgInt = c.powerOffBg.toInt()
+        val swBgInt = c.switchingBg.toInt()
+
+        return SchedulePalette(
+            powerOnBg = Color(c.powerOnBg),
+            powerOnText = Color(
+                pickContrastingTextColor(onBgInt, darkTheme = darkTheme, calmStyle = true)
+            ),
+            powerOffBg = Color(c.powerOffBg),
+            powerOffText = Color(
+                pickContrastingTextColor(offBgInt, darkTheme = darkTheme, calmStyle = true)
+            ),
+            switchingBg = Color(c.switchingBg),
+            switchingText = Color(
+                pickContrastingTextColor(swBgInt, darkTheme = darkTheme, calmStyle = true)
+            ),
+            nowBorder = Color(c.nowBorder),
+            mixedHalfText = Color(pickMixedHalfTextColor(darkTheme = darkTheme, calmStyle = true))
+        )
+    }
+
     return when (paletteId) {
         "contrast" -> if (darkTheme) {
             SchedulePalette(

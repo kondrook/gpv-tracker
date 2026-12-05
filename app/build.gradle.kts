@@ -13,18 +13,25 @@ android {
         applicationId = "com.example.gpv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10001
-        versionName = "1.0.2"
+        versionCode = 10003
+        versionName = "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         release {
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
+//            optimization {
+//                enable = true
+//                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+//            }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+
         }
     }
     compileOptions {
@@ -34,6 +41,8 @@ android {
     buildFeatures {
         compose = true
     }
+
+
 }
 
 dependencies {
@@ -61,4 +70,17 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+tasks.register<Copy>("renameReleaseApk") {
+    val vName = android.defaultConfig.versionName ?: "0.0"
+    from(layout.buildDirectory.dir("outputs/apk/release"))
+    include("*.apk")
+    into(layout.buildDirectory.dir("outputs/apk/release/renamed"))
+    rename { "gpv.$vName.apk" }
+}
+
+tasks.configureEach {
+    if (name == "assembleRelease") {
+        finalizedBy("renameReleaseApk")
+    }
 }

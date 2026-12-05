@@ -217,7 +217,7 @@ fun fetchHtml(url: String = GPV_SCHEDULE_URL): String {
     val request = Request.Builder().url(url).build()
     return client.newCall(request).execute().use { resp ->
         if (!resp.isSuccessful) error("HTTP ${resp.code}")
-        resp.body?.string().orEmpty()
+        resp.body.string()
     }
 }
 

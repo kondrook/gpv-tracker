@@ -25,19 +25,19 @@ fun resolveSchedulePalette(
         val swBgInt = c.switchingBg.toInt()
 
         return SchedulePalette(
-            powerOnBg = Color(c.powerOnBg),
+            powerOnBg = c.powerOnBg.toComposeColor(),
             powerOnText = Color(
                 pickContrastingTextColor(onBgInt, darkTheme = darkTheme, calmStyle = true)
             ),
-            powerOffBg = Color(c.powerOffBg),
+            powerOffBg = c.powerOffBg.toComposeColor(),
             powerOffText = Color(
                 pickContrastingTextColor(offBgInt, darkTheme = darkTheme, calmStyle = true)
             ),
-            switchingBg = Color(c.switchingBg),
+            switchingBg = c.switchingBg.toComposeColor(),
             switchingText = Color(
                 pickContrastingTextColor(swBgInt, darkTheme = darkTheme, calmStyle = true)
             ),
-            nowBorder = Color(c.nowBorder),
+            nowBorder = c.nowBorder.toComposeColor(),
             mixedHalfText = Color(pickMixedHalfTextColor(darkTheme = darkTheme, calmStyle = true))
         )
     }

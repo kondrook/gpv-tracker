@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -96,7 +97,7 @@ class GpvSyncWorker(
                         val currentKey = "${days.first().dateTitle}|$selectedQueue|${upcomingOutage.startMinutes}-${upcomingOutage.endMinutes}"
 
                         if (lastNotifiedKey != currentKey) {
-                            prefs.edit().putString(PrefsKeys.LAST_NOTIFIED_OUTAGE_KEY, currentKey).apply()
+                            prefs.edit { putString(PrefsKeys.LAST_NOTIFIED_OUTAGE_KEY, currentKey) }
                             showNotification(
                                 context = context,
                                 notificationId = NOTIFICATION_ID_UPCOMING_OUTAGE,
@@ -122,7 +123,7 @@ class GpvSyncWorker(
                         val currentKey = "${days.first().dateTitle}|$selectedQueue|on|${upcomingPowerOn.startMinutes}-${upcomingPowerOn.endMinutes}"
 
                         if (lastNotifiedKey != currentKey) {
-                            prefs.edit().putString(PrefsKeys.LAST_NOTIFIED_POWER_ON_KEY, currentKey).apply()
+                            prefs.edit { putString(PrefsKeys.LAST_NOTIFIED_POWER_ON_KEY, currentKey) }
                             showNotification(
                                 context = context,
                                 notificationId = NOTIFICATION_ID_UPCOMING_POWER_ON,
@@ -175,19 +176,17 @@ class GpvSyncWorker(
         private const val NOTIFICATION_ID_UPCOMING_POWER_ON = 1003
 
         fun ensureNotificationChannel(context: Context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                val existing = manager.getNotificationChannel(CHANNEL_ID)
-                if (existing == null) {
-                    val channel = NotificationChannel(
-                        CHANNEL_ID,
-                        "Сповіщення ГПВ",
-                        NotificationManager.IMPORTANCE_DEFAULT
-                    ).apply {
-                        description = "Нагадування про відключення світла та оновлення графіка"
-                    }
-                    manager.createNotificationChannel(channel)
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val existing = manager.getNotificationChannel(CHANNEL_ID)
+            if (existing == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Сповіщення ГПВ",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Нагадування про відключення світла та оновлення графіка"
                 }
+                manager.createNotificationChannel(channel)
             }
         }
 

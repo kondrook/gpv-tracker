@@ -42,7 +42,14 @@ android {
         compose = true
     }
 
+}
 
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            output.outputFileName.set("gpv_${android.defaultConfig.versionName}.apk")
+        }
+    }
 }
 
 dependencies {
@@ -70,17 +77,4 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
-}
-tasks.register<Copy>("renameReleaseApk") {
-    val vName = android.defaultConfig.versionName ?: "0.0"
-    from(layout.buildDirectory.dir("outputs/apk/release"))
-    include("*.apk")
-    into(layout.buildDirectory.dir("outputs/apk/release/renamed"))
-    rename { "gpv.$vName.apk" }
-}
-
-tasks.configureEach {
-    if (name == "assembleRelease") {
-        finalizedBy("renameReleaseApk")
-    }
 }

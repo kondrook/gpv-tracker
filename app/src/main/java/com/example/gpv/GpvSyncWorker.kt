@@ -3,7 +3,9 @@ package com.example.gpv
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -136,6 +138,7 @@ class GpvSyncWorker(
             }
         }
 
+        updateOngoingNotificationStatus(context, settings, days)
         GpvWidgetProvider.updateAllWidgets(context)
         return Result.success()
     }
@@ -174,6 +177,80 @@ class GpvSyncWorker(
         private const val NOTIFICATION_ID_UPCOMING_OUTAGE = 1001
         private const val NOTIFICATION_ID_SCHEDULE_CHANGED = 1002
         private const val NOTIFICATION_ID_UPCOMING_POWER_ON = 1003
+        const val NOTIFICATION_ID_ONGOING = 1004
+
+        fun updateOngoingNotificationStatus(context: Context, settings: AppSettings, days: List<DaySchedule>) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_ONGOING)
+                    return
+                }
+            }
+
+            if (!settings.notifyOngoing) {
+                NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_ONGOING)
+                return
+            }
+
+            val queue = settings.selectedQueue ?: days.firstOrNull()?.queues?.keys?.firstOrNull()
+            if (queue.isNullOrBlank() || days.isEmpty()) {
+                NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_ONGOING)
+                return
+            }
+
+            val currentDay = days.first()
+            val outageIntervals = currentDay.queues[queue].orEmpty()
+            val timeline = buildDayTimeline(outageIntervals)
+            val nowMinutes = LocalTime.now().hour * 60 + LocalTime.now().minute
+
+            val currentSlot = timeline.firstOrNull { nowMinutes in it.startMinutes until it.endMinutes }
+            val nextSlot = timeline.firstOrNull { it.startMinutes > nowMinutes && it.hasPower != (currentSlot?.hasPower ?: true) }
+
+            val statusText = if (currentSlot?.hasPower == true) "Світло є 💡" else "Без світла 🔌"
+            val title = "Черга $queue • $statusText"
+
+            val detailsText = buildString {
+                if (currentSlot != null) {
+                    append("Зараз (${currentSlot.rangeText}): ")
+                    append(if (currentSlot.hasPower) "Світло" else "Без світла")
+                }
+                if (nextSlot != null) {
+                    val minutesLeft = nextSlot.startMinutes - nowMinutes
+                    val action = if (nextSlot.hasPower) "Ввімкнення" else "Вимкнення"
+                    val startLabel = formatExtendedEndTime(nextSlot.startMinutes)
+                    append(" | $action о $startLabel (через ${formatDuration(minutesLeft)})")
+                }
+            }
+
+            ensureNotificationChannel(context)
+
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle(title)
+                .setContentText(detailsText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(detailsText))
+                .setContentIntent(pendingIntent)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_ONGOING, notification)
+        }
 
         fun ensureNotificationChannel(context: Context) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

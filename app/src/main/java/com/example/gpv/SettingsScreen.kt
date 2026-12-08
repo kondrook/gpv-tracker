@@ -223,6 +223,36 @@ fun SettingsScreen(
                 ) {
                     Text("Налаштувати свої кольори...")
                 }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = "Фон віджета на робочому столі",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                val widgetBgOptions = listOf(
+                    "semi" to "Напівпрозорий (80%)",
+                    "dark" to "Темний",
+                    "transparent" to "Легкий (25%)",
+                    "light" to "Світлий"
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    widgetBgOptions.forEach { (style, label) ->
+                        FilterChip(
+                            selected = settings.widgetBgStyle == style,
+                            onClick = {
+                                prefs.edit { putString(PrefsKeys.WIDGET_BG_STYLE, style) }
+                                onSettingsChanged(settings.copy(widgetBgStyle = style))
+                                GpvWidgetProvider.updateAllWidgets(context)
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
             }
 
             HorizontalDivider()
@@ -405,6 +435,88 @@ fun SettingsScreen(
                             }
                         }
                     )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = "Липке сповіщення",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = "Постійний статус світла та час до зміни у шторці",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.notifyOngoing,
+                        onCheckedChange = { enable ->
+                            if (!enable) {
+                                prefs.edit { putBoolean(PrefsKeys.NOTIFY_ONGOING, false) }
+                                val updated = settings.copy(notifyOngoing = false)
+                                onSettingsChanged(updated)
+                                GpvSyncWorker.updateOngoingNotificationStatus(context, updated, emptyList())
+                            } else {
+                                requestNotificationPermissionIfNeeded {
+                                    prefs.edit { putBoolean(PrefsKeys.NOTIFY_ONGOING, true) }
+                                    val updated = settings.copy(notifyOngoing = true)
+                                    onSettingsChanged(updated)
+                                    GpvSyncWorker.updateOngoingNotificationStatus(context, updated, emptyList())
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            // 5. Про програму
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Про програму",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Графік Полтаваобленерго (ГПВ)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Версія ${getCurrentVersionName(context)} (${getCurrentVersionCode(context)})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Моніторинг та зручне відображення графіків почасових відключень світла у Полтавській області.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

@@ -77,6 +77,17 @@ class GpvWidgetProvider : AppWidgetProvider() {
             val selectedQueue = settings.selectedQueue
             val cacheFile = File(context.filesDir, "last_gpv.html")
 
+            val (containerBg, titleColor, statusColor) = when (settings.widgetBgStyle) {
+                "dark" -> Triple(0xFF1E293B.toInt(), 0xFFF8FAFC.toInt(), 0xFFCBD5E1.toInt())
+                "transparent" -> Triple(0x40000000.toInt(), 0xFFFFFFFF.toInt(), 0xFFE2E8F0.toInt())
+                "light" -> Triple(0xFFF8FAFC.toInt(), 0xFF0F172A.toInt(), 0xFF334155.toInt())
+                else -> Triple(0xCC1E293B.toInt(), 0xFFF8FAFC.toInt(), 0xFFCBD5E1.toInt()) // "semi"
+            }
+
+            views.setInt(R.id.widget_root, "setBackgroundColor", containerBg)
+            views.setTextColor(R.id.widget_title, titleColor)
+            views.setTextColor(R.id.widget_status, statusColor)
+
             if (selectedQueue.isNullOrBlank()) {
                 views.setTextViewText(R.id.widget_title, "ГПВ • Чергу не обрано")
                 views.setTextViewText(R.id.widget_status, "Відкрийте додаток та оберіть чергу")

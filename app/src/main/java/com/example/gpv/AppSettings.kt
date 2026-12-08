@@ -14,10 +14,12 @@ object PrefsKeys {
     const val NOTIFY_BEFORE_POWER_ON = "notify_before_power_on"
     const val NOTIFY_LEAD_MINUTES = "notify_lead_minutes"
     const val NOTIFY_SCHEDULE_CHANGE = "notify_schedule_change"
+    const val NOTIFY_ONGOING = "notify_ongoing"
     const val LAST_NOTIFIED_OUTAGE_KEY = "last_notified_outage_key"
     const val LAST_NOTIFIED_POWER_ON_KEY = "last_notified_power_on_key"
     const val THEME_MODE = "theme_mode"         // "system" | "light" | "dark"
     const val PALETTE_ID = "palette_id"         // "calm" | "classic" | "contrast" | "custom"
+    const val WIDGET_BG_STYLE = "widget_bg_style"   // "semi" | "dark" | "transparent" | "light"
     const val CUSTOM_POWER_ON = "custom_power_on"
     const val CUSTOM_POWER_OFF = "custom_power_off"
     const val CUSTOM_SWITCHING = "custom_switching"
@@ -38,8 +40,10 @@ data class AppSettings(
     val notifyBeforePowerOn: Boolean = false,
     val notifyLeadMinutes: Int = 30,
     val notifyScheduleChange: Boolean = false,
+    val notifyOngoing: Boolean = false,
     val themeMode: String = "system",
     val paletteId: String = "calm",
+    val widgetBgStyle: String = "semi",
     val customColors: CustomPaletteColors = defaultCalmCustomColors(dark = false)
 )
 
@@ -77,8 +81,10 @@ fun loadAppSettings(prefs: SharedPreferences, defaultDark: Boolean = false): App
         notifyBeforePowerOn = prefs.getBoolean(PrefsKeys.NOTIFY_BEFORE_POWER_ON, false),
         notifyLeadMinutes = prefs.getInt(PrefsKeys.NOTIFY_LEAD_MINUTES, 30),
         notifyScheduleChange = prefs.getBoolean(PrefsKeys.NOTIFY_SCHEDULE_CHANGE, false),
+        notifyOngoing = prefs.getBoolean(PrefsKeys.NOTIFY_ONGOING, false),
         themeMode = prefs.getString(PrefsKeys.THEME_MODE, "system") ?: "system",
         paletteId = prefs.getString(PrefsKeys.PALETTE_ID, "calm") ?: "calm",
+        widgetBgStyle = prefs.getString(PrefsKeys.WIDGET_BG_STYLE, "semi") ?: "semi",
         customColors = custom
     )
 }
@@ -92,8 +98,10 @@ fun saveAppSettings(context: Context, settings: AppSettings) {
         putBoolean(PrefsKeys.NOTIFY_BEFORE_POWER_ON, settings.notifyBeforePowerOn)
         putInt(PrefsKeys.NOTIFY_LEAD_MINUTES, settings.notifyLeadMinutes)
         putBoolean(PrefsKeys.NOTIFY_SCHEDULE_CHANGE, settings.notifyScheduleChange)
+        putBoolean(PrefsKeys.NOTIFY_ONGOING, settings.notifyOngoing)
         putString(PrefsKeys.THEME_MODE, settings.themeMode)
         putString(PrefsKeys.PALETTE_ID, settings.paletteId)
+        putString(PrefsKeys.WIDGET_BG_STYLE, settings.widgetBgStyle)
         putLong(PrefsKeys.CUSTOM_POWER_ON, settings.customColors.powerOnBg)
         putLong(PrefsKeys.CUSTOM_POWER_OFF, settings.customColors.powerOffBg)
         putLong(PrefsKeys.CUSTOM_SWITCHING, settings.customColors.switchingBg)

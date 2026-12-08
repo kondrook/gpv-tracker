@@ -78,7 +78,9 @@ private fun GpvAppRoot() {
             GpvQueueScreen(
                 url = GPV_SCHEDULE_URL,
                 appSettings = appSettings,
-                onSettingsChanged = { updated -> appSettings = updated },
+                onSettingsChanged = { updated ->
+                    appSettings = updated
+                },
                 palette = palette
             )
         }
@@ -155,6 +157,7 @@ fun GpvQueueScreen(
             selectedDayIndex = 0
         }
         GpvWidgetProvider.updateAllWidgets(context)
+        GpvSyncWorker.updateOngoingNotificationStatus(context, appSettings, result.days)
     }
 
     fun loadData() {

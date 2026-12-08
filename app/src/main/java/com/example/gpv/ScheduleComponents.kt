@@ -22,10 +22,10 @@ fun NextSwitchBanner(
     timeline: List<TimelineSlot>,
     nowMinutes: Int,
     palette: SchedulePalette,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val currentSlot = timeline.firstOrNull { slot ->
-        nowMinutes in slot.startMinutes until slot.endMinutes
+        (nowMinutes in slot.startMinutes until slot.endMinutes)
     } ?: return
 
     val remaining = (currentSlot.endMinutes - nowMinutes).coerceAtLeast(0)
@@ -44,7 +44,7 @@ fun NextSwitchBanner(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
         color = bgColor,
-        contentColor = fgColor
+        contentColor = fgColor,
     ) {
         Text(
             text = message,

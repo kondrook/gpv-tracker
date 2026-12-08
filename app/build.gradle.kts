@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.gpv"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10008
-        versionName = "1.0.8"
+        versionCode = 10009
+        versionName = "1.0.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -59,13 +59,13 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation("androidx.compose.material:material-icons-core")
+    implementation(libs.androidx.compose.material.icons.core)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation("com.squareup.okhttp3:okhttp:5.5.1")
-    implementation("org.jsoup:jsoup:1.24.1")
-    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation(libs.okhttp)
+    implementation(libs.jsoup)
+    implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

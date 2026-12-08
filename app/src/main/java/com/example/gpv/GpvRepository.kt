@@ -7,19 +7,22 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.LocalDate
 
 const val GPV_SCHEDULE_URL = "https://www.poe.pl.ua/customs/dynamicgpv-info.php"
 
+private val httpClient: OkHttpClient by lazy { OkHttpClient() }
+
 data class DaySchedule(
     val dateTitle: String,
-    val queues: Map<String, List<String>>
+    val queues: Map<String, List<String>>,
 )
 
 data class TimelineSlot(
     val startMinutes: Int,
     val endMinutes: Int,
     val rangeText: String,
-    val hasPower: Boolean
+    val hasPower: Boolean,
 )
 
 data class ScheduleLoadResult(
@@ -34,21 +37,24 @@ suspend fun loadScheduleDaysWithCache(
 ): ScheduleLoadResult {
     return try {
         val html = withContext(Dispatchers.IO) { fetchHtml(url) }
-        withContext(Dispatchers.IO) { cacheFile.writeText(html) }
         val parsed = withContext(Dispatchers.Default) { parseHtml(html) }
         if (parsed.isEmpty()) {
-            ScheduleLoadResult(
-                days = emptyList(),
-                fromCache = false,
-                errorText = "Не вдалося знайти графіки у відповіді сервера"
-            )
+            val cachedParsed = withContext(Dispatchers.IO) { loadCachedDays(cacheFile) }
+            if (cachedParsed.isNotEmpty()) {
+                ScheduleLoadResult(days = cachedParsed, fromCache = true)
+            } else {
+                ScheduleLoadResult(
+                    days = emptyList(),
+                    fromCache = false,
+                    errorText = "Не вдалося знайти графіки у відповіді сервера"
+                )
+            }
         } else {
-            ScheduleLoadResult(days = parsed, fromCache = false)
+            withContext(Dispatchers.IO) { cacheFile.writeText(html) }
+            ScheduleLoadResult(days = filterCurrentAndFutureDays(parsed), fromCache = false)
         }
     } catch (e: Exception) {
-        val cachedParsed = withContext(Dispatchers.IO) {
-            if (cacheFile.exists()) parseHtml(cacheFile.readText()) else emptyList()
-        }
+        val cachedParsed = withContext(Dispatchers.IO) { loadCachedDays(cacheFile) }
         if (cachedParsed.isNotEmpty()) {
             ScheduleLoadResult(days = cachedParsed, fromCache = true)
         } else {
@@ -61,10 +67,70 @@ suspend fun loadScheduleDaysWithCache(
     }
 }
 
+fun loadCachedDays(cacheFile: File): List<DaySchedule> {
+    if (!cacheFile.exists()) return emptyList()
+    val parsed = runCatching { parseHtml(cacheFile.readText()) }.getOrDefault(emptyList())
+    return filterCurrentAndFutureDays(parsed)
+}
+
+fun filterCurrentAndFutureDays(
+    days: List<DaySchedule>,
+    today: LocalDate = LocalDate.now()
+): List<DaySchedule> {
+    return days.filter { day ->
+        val date = parseScheduleDate(day.dateTitle, today)
+        (date == null) || !date.isBefore(today)
+    }
+}
+
+private val NUMERIC_DATE_REGEX = Regex("""(\d{1,2})\.(\d{1,2})\.(\d{4})""")
+private val SHORT_DATE_REGEX = Regex("""(\d{1,2})\.(\d{1,2})(?!\.\d)""")
+private val UK_MONTH_DATE_REGEX = Regex(
+    """(\d{1,2})\s+(січня|лютого|березня|квітня|травня|червня|липня|серпня|вересня|жовтня|листопада|грудня)(?:\s+(\d{4}))?""",
+    RegexOption.IGNORE_CASE
+)
+
+private val UK_MONTHS = mapOf(
+    "січня" to 1,
+    "лютого" to 2,
+    "березня" to 3,
+    "квітня" to 4,
+    "травня" to 5,
+    "червня" to 6,
+    "липня" to 7,
+    "серпня" to 8,
+    "вересня" to 9,
+    "жовтня" to 10,
+    "листопада" to 11,
+    "грудня" to 12
+)
+
+internal fun parseScheduleDate(dateTitle: String, today: LocalDate): LocalDate? {
+    NUMERIC_DATE_REGEX.find(dateTitle)?.let { m ->
+        val day = m.groupValues[1].toIntOrNull() ?: return null
+        val month = m.groupValues[2].toIntOrNull() ?: return null
+        val year = m.groupValues[3].toIntOrNull() ?: return null
+        return runCatching { LocalDate.of(year, month, day) }.getOrNull()
+    }
+    UK_MONTH_DATE_REGEX.find(dateTitle)?.let { m ->
+        val day = m.groupValues[1].toIntOrNull() ?: return null
+        val month = UK_MONTHS[m.groupValues[2].lowercase(Locale.ROOT)] ?: return null
+        val explicitYear = m.groupValues[3].toIntOrNull()
+        val year = explicitYear ?: if ((today.monthValue == 12) && (month == 1)) today.year + 1 else today.year
+        return runCatching { LocalDate.of(year, month, day) }.getOrNull()
+    }
+    SHORT_DATE_REGEX.find(dateTitle)?.let { m ->
+        val day = m.groupValues[1].toIntOrNull() ?: return null
+        val month = m.groupValues[2].toIntOrNull() ?: return null
+        val year = if (today.monthValue == 12 && month == 1) today.year + 1 else today.year
+        return runCatching { LocalDate.of(year, month, day) }.getOrNull()
+    }
+    return null
+}
+
 fun isHalfOutage(timeline: List<TimelineSlot>, startMin: Int, endMin: Int): Boolean {
     return timeline.any { slot ->
-        !slot.hasPower &&
-                maxOf(slot.startMinutes, startMin) < minOf(slot.endMinutes, endMin)
+        (!slot.hasPower) && (maxOf(slot.startMinutes, startMin) < minOf(slot.endMinutes, endMin))
     }
 }
 
@@ -137,16 +203,21 @@ fun formatExtendedEndTime(endMinutes: Int): String {
 fun buildDayTimeline(outageIntervals: List<String>): List<TimelineSlot> {
     data class MinuteRange(val start: Int, val end: Int)
 
-    val parsedOutages = outageIntervals.mapNotNull { raw ->
-        val parts = raw.split("-", "–", "—").map { it.trim() }
-        if (parts.size != 2) return@mapNotNull null
-        val (startStr, endStr) = parts
-        val start = parseTimeToMinutes(startStr) ?: return@mapNotNull null
-        var end = parseTimeToMinutes(endStr) ?: return@mapNotNull null
-        if (endStr == "24:00") end = 24 * 60
-        if (end <= start) return@mapNotNull null
-        MinuteRange(start.coerceIn(0, 1440), end.coerceIn(0, 1440))
-    }.sortedBy { it.start }
+    val parsedOutages = outageIntervals
+        .asSequence()
+        .mapNotNull { raw ->
+            val parts = raw.split("-", "–", "—").map { it.trim() }
+            if (parts.size != 2) return@mapNotNull null
+            val startStr = parts[0]
+            val endStr = parts[1]
+            val start = parseTimeToMinutes(startStr) ?: return@mapNotNull null
+            var end = parseTimeToMinutes(endStr) ?: return@mapNotNull null
+            if (endStr == "24:00" || (end == 0 && start > 0)) end = 24 * 60
+            if (end <= start) return@mapNotNull null
+            MinuteRange(start.coerceIn(0, 1440), end.coerceIn(0, 1440))
+        }
+        .sortedBy { it.start }
+        .toList()
 
     if (parsedOutages.isEmpty()) {
         return listOf(TimelineSlot(0, 1440, "00:00–24:00", hasPower = true))
@@ -155,26 +226,26 @@ fun buildDayTimeline(outageIntervals: List<String>): List<TimelineSlot> {
     val result = mutableListOf<TimelineSlot>()
     var cursor = 0
 
-    for (outage in parsedOutages) {
-        if (outage.start > cursor) {
+    for ((start, end) in parsedOutages) {
+        if (start > cursor) {
             result.add(
                 TimelineSlot(
                     startMinutes = cursor,
-                    endMinutes = outage.start,
-                    rangeText = "${formatMinutes(cursor)}–${formatMinutes(outage.start)}",
-                    hasPower = true
+                    endMinutes = start,
+                    rangeText = "${formatMinutes(cursor)}–${formatMinutes(start)}",
+                    hasPower = true,
                 )
             )
         }
-        val effectiveStart = maxOf(cursor, outage.start)
-        val effectiveEnd = maxOf(effectiveStart, outage.end)
+        val effectiveStart = maxOf(cursor, start)
+        val effectiveEnd = maxOf(effectiveStart, end)
         if (effectiveEnd > effectiveStart) {
             result.add(
                 TimelineSlot(
                     startMinutes = effectiveStart,
                     endMinutes = effectiveEnd,
                     rangeText = "${formatMinutes(effectiveStart)}–${formatMinutes(effectiveEnd)}",
-                    hasPower = false
+                    hasPower = false,
                 )
             )
         }
@@ -192,7 +263,7 @@ fun buildDayTimeline(outageIntervals: List<String>): List<TimelineSlot> {
         )
     }
 
-    return result
+    return mergeContinuousSlots(result)
 }
 
 fun parseTimeToMinutes(timeText: String): Int? {
@@ -213,9 +284,8 @@ fun formatMinutes(totalMinutes: Int): String {
 }
 
 fun fetchHtml(url: String = GPV_SCHEDULE_URL): String {
-    val client = OkHttpClient()
     val request = Request.Builder().url(url).build()
-    return client.newCall(request).execute().use { resp ->
+    return httpClient.newCall(request).execute().use { resp ->
         if (!resp.isSuccessful) error("HTTP ${resp.code}")
         resp.body.string()
     }
@@ -229,13 +299,15 @@ fun parseHtml(html: String): List<DaySchedule> {
 
         detailDiv.select("ul.gpv-periods li").forEach { li ->
             val raw = li.text().trim()
-            val parts = raw.split("—", "-", limit = 2)
+            val parts = raw.split("—", "–", "-", limit = 2)
             if (parts.size == 2) {
                 val queueName = parts[0].trim()
                 val intervals = parts[1]
                     .split(",")
+                    .asSequence()
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
+                    .toList()
                 queuesMap[queueName] = intervals
             }
         }

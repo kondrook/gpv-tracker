@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -27,11 +28,13 @@ import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.time.Duration.Companion.milliseconds
 
 const val GITHUB_OWNER = "kondrook"
 const val GITHUB_REPO = "gpv-tracker"
@@ -40,7 +43,7 @@ data class ReleaseInfo(
     val latestVersionName: String,
     val latestVersionCode: Int,
     val notes: String,
-    val apkUrl: String
+    val apkUrl: String,
 )
 
 fun getCurrentVersionCode(context: Context): Long {
@@ -56,7 +59,7 @@ fun getCurrentVersionName(context: Context): String {
 suspend fun checkGitHubRelease(
     owner: String = GITHUB_OWNER,
     repo: String = GITHUB_REPO,
-    currentVersionCode: Long
+    currentVersionCode: Long,
 ): ReleaseInfo? = withContext(Dispatchers.IO) {
     if (owner.isBlank() || repo.isBlank()) return@withContext null
 
@@ -70,7 +73,7 @@ suspend fun checkGitHubRelease(
     }
 
     try {
-        if (conn.responseCode !in 200..299) return@withContext null
+        if ((conn.responseCode !in 200..299)) return@withContext null
         val body = conn.inputStream.bufferedReader().use { it.readText() }
         val json = JSONObject(body)
 
@@ -107,74 +110,108 @@ suspend fun checkGitHubRelease(
 
 private fun semverToCode(version: String): Int {
     val parts = version.split(".")
-    val major = parts.getOrNull(0)?.filter { it.isDigit() }?.toIntOrNull() ?: 0
-    val minor = parts.getOrNull(1)?.filter { it.isDigit() }?.toIntOrNull() ?: 0
-    val patch = parts.getOrNull(2)?.filter { it.isDigit() }?.toIntOrNull() ?: 0
-    return major * 10_000 + minor * 100 + patch
+    val major = parts.getOrNull(0)?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
+    val minor = parts.getOrNull(1)?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
+    val patch = parts.getOrNull(2)?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
+    return (major * 10_000) + (minor * 100) + patch
 }
 
-fun enqueueApkDownload(context: Context, release: ReleaseInfo): Pair<Long, File> {
-    val fileName = "gpv-${release.latestVersionName}.apk"
-    val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-    val targetFile = File(downloadsDir, fileName)
-    if (targetFile.exists()) {
-        targetFile.delete()
+fun enqueueApkDownload(context: Context, release: ReleaseInfo): Result<Pair<Long, File>> {
+    return runCatching {
+        val fileName = "gpv-${release.latestVersionName}.apk"
+        val downloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        val targetFile = File(downloadsDir, fileName)
+        if (targetFile.exists()) {
+            targetFile.delete()
+        }
+
+        val request = DownloadManager.Request(release.apkUrl.toUri())
+            .setTitle("Оновлення Графіка (${release.latestVersionName})")
+            .setDescription("Завантаження нової версії...")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(true)
+
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val downloadId = dm.enqueue(request)
+        downloadId to targetFile
     }
-
-    val request = DownloadManager.Request(release.apkUrl.toUri())
-        .setTitle("Оновлення Графіка (${release.latestVersionName})")
-        .setDescription("Завантаження нової версії...")
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
-        .setAllowedOverMetered(true)
-        .setAllowedOverRoaming(true)
-
-    val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-    val downloadId = dm.enqueue(request)
-    return downloadId to targetFile
 }
 
-fun installApkFile(context: Context, apkFile: File) {
-    if (!apkFile.exists()) return
-    val authority = "${context.packageName}.fileprovider"
-    val uri = FileProvider.getUriForFile(context, authority, apkFile)
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, "application/vnd.android.package-archive")
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    context.startActivity(intent)
+fun installApkFile(context: Context, apkFile: File): Boolean {
+    return apkFile.exists() && runCatching {
+        val authority = "${context.packageName}.fileprovider"
+        val uri = FileProvider.getUriForFile(context, authority, apkFile)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrDefault(defaultValue = false)
 }
 
 @Composable
 fun ApkDownloadListener(
     downloadId: Long?,
     targetFile: File?,
-    onFinished: () -> Unit
+    onResult: (success: Boolean, errorMessage: String?) -> Unit
 ) {
     val context = LocalContext.current
+
+    fun checkDownloadStatus(ctx: Context, id: Long, file: File): Pair<Boolean, String?>? {
+        val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val query = DownloadManager.Query().setFilterById(id)
+        dm.query(query)?.use { cursor ->
+            if (!cursor.moveToFirst()) {
+                return false to "Завантаження скасовано"
+            }
+            val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+            if (statusIdx < 0) return null
+            return when (cursor.getInt(statusIdx)) {
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    val launched = installApkFile(ctx, file)
+                    if (launched) {
+                        true to null
+                    } else {
+                        false to "Не вдалося відкрити інсталятор APK"
+                    }
+                }
+                DownloadManager.STATUS_FAILED -> false to "Помилка завантаження APK"
+                else -> null
+            }
+        }
+        return false to "Не вдалося перевірити статус завантаження"
+    }
+
+    LaunchedEffect(downloadId, targetFile) {
+        if (downloadId == null || targetFile == null) return@LaunchedEffect
+        while (true) {
+            delay(1_500.milliseconds)
+            val (first, second) = checkDownloadStatus(context, downloadId, targetFile) ?: continue
+            onResult(first, second)
+            break
+        }
+    }
 
     DisposableEffect(downloadId, targetFile) {
         if (downloadId == null || targetFile == null) {
             return@DisposableEffect onDispose {}
         }
 
+        var completed = false
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
+                if (completed) return
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
                 if (id != downloadId) return
 
-                val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                val query = DownloadManager.Query().setFilterById(downloadId)
-                dm.query(query)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
-                        if (statusIdx >= 0 && cursor.getInt(statusIdx) == DownloadManager.STATUS_SUCCESSFUL) {
-                            installApkFile(ctx, targetFile)
-                        }
-                    }
-                }
-                onFinished()
+                val (first, second) = checkDownloadStatus(ctx, downloadId, targetFile)
+                    ?: (false to "Завантаження перервано")
+                completed = true
+                onResult(first, second)
             }
         }
 
@@ -196,11 +233,12 @@ fun UpdateAvailableDialog(
     release: ReleaseInfo,
     currentVersionName: String,
     isDownloading: Boolean,
+    errorText: String? = null,
     onUpdateClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
-        onDismissRequest = { if (!isDownloading) onDismiss() },
+        onDismissRequest = onDismiss,
         title = {
             Text(
                 text = "Доступне оновлення ${release.latestVersionName}",
@@ -233,6 +271,14 @@ fun UpdateAvailableDialog(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
+                if (!errorText.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         },
         confirmButton = {
@@ -244,11 +290,8 @@ fun UpdateAvailableDialog(
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isDownloading
-            ) {
-                Text("Пізніше")
+            TextButton(onClick = onDismiss) {
+                Text(if (isDownloading) "Згорнути" else "Пізніше")
             }
         }
     )

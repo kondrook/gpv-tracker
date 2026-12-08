@@ -30,7 +30,7 @@ data class CustomPaletteColors(
     val powerOnBg: Long,
     val powerOffBg: Long,
     val switchingBg: Long,
-    val nowBorder: Long
+    val nowBorder: Long,
 )
 
 data class AppSettings(
@@ -44,7 +44,7 @@ data class AppSettings(
     val themeMode: String = "system",
     val paletteId: String = "calm",
     val widgetBgStyle: String = "semi",
-    val customColors: CustomPaletteColors = defaultCalmCustomColors(dark = false)
+    val customColors: CustomPaletteColors = defaultCalmCustomColors(dark = false),
 )
 
 fun defaultCalmCustomColors(dark: Boolean): CustomPaletteColors {
@@ -65,13 +65,23 @@ fun defaultCalmCustomColors(dark: Boolean): CustomPaletteColors {
     }
 }
 
+fun hasSavedCustomColors(prefs: SharedPreferences): Boolean {
+    return prefs.contains(PrefsKeys.CUSTOM_POWER_ON)
+}
+
 fun loadAppSettings(prefs: SharedPreferences, defaultDark: Boolean = false): AppSettings {
-    val fallback = defaultCalmCustomColors(defaultDark)
+    val themeMode = prefs.getString(PrefsKeys.THEME_MODE, "system") ?: "system"
+    val effectiveDark = when (themeMode) {
+        "dark" -> true
+        "light" -> false
+        else -> defaultDark
+    }
+    val (powerOnBg, powerOffBg, switchingBg, nowBorder) = defaultCalmCustomColors(effectiveDark)
     val custom = CustomPaletteColors(
-        powerOnBg = prefs.getLong(PrefsKeys.CUSTOM_POWER_ON, fallback.powerOnBg),
-        powerOffBg = prefs.getLong(PrefsKeys.CUSTOM_POWER_OFF, fallback.powerOffBg),
-        switchingBg = prefs.getLong(PrefsKeys.CUSTOM_SWITCHING, fallback.switchingBg),
-        nowBorder = prefs.getLong(PrefsKeys.CUSTOM_NOW_BORDER, fallback.nowBorder)
+        powerOnBg = prefs.getLong(PrefsKeys.CUSTOM_POWER_ON, powerOnBg),
+        powerOffBg = prefs.getLong(PrefsKeys.CUSTOM_POWER_OFF, powerOffBg),
+        switchingBg = prefs.getLong(PrefsKeys.CUSTOM_SWITCHING, switchingBg),
+        nowBorder = prefs.getLong(PrefsKeys.CUSTOM_NOW_BORDER, nowBorder),
     )
 
     return AppSettings(
@@ -82,7 +92,7 @@ fun loadAppSettings(prefs: SharedPreferences, defaultDark: Boolean = false): App
         notifyLeadMinutes = prefs.getInt(PrefsKeys.NOTIFY_LEAD_MINUTES, 30),
         notifyScheduleChange = prefs.getBoolean(PrefsKeys.NOTIFY_SCHEDULE_CHANGE, false),
         notifyOngoing = prefs.getBoolean(PrefsKeys.NOTIFY_ONGOING, false),
-        themeMode = prefs.getString(PrefsKeys.THEME_MODE, "system") ?: "system",
+        themeMode = themeMode,
         paletteId = prefs.getString(PrefsKeys.PALETTE_ID, "calm") ?: "calm",
         widgetBgStyle = prefs.getString(PrefsKeys.WIDGET_BG_STYLE, "semi") ?: "semi",
         customColors = custom

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -30,10 +31,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalTime
 import kotlin.math.abs
+import kotlin.time.Duration.Companion.seconds
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,7 +72,7 @@ private fun GpvAppRoot() {
         resolveSchedulePalette(
             paletteId = appSettings.paletteId,
             darkTheme = isDark,
-            customColors = appSettings.customColors
+            customColors = appSettings.customColors,
         )
     }
 
@@ -92,7 +98,7 @@ fun GpvQueueScreen(
     url: String,
     appSettings: AppSettings,
     onSettingsChanged: (AppSettings) -> Unit,
-    palette: SchedulePalette
+    palette: SchedulePalette,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -100,15 +106,16 @@ fun GpvQueueScreen(
     val cacheFile = remember { File(context.filesDir, "last_gpv.html") }
 
     var days by remember { mutableStateOf<List<DaySchedule>>(emptyList()) }
-    var selectedDayIndex by remember { mutableIntStateOf(0) }
-    var showSettings by remember { mutableStateOf(false) }
-    var isLoading by remember { mutableStateOf(true) }
-    var fromCache by remember { mutableStateOf(false) }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var selectedDayIndex by rememberSaveable { mutableIntStateOf(0) }
+    var showSettings by rememberSaveable { mutableStateOf(value = false) }
+    var isLoading by remember { mutableStateOf(value = true) }
+    var fromCache by remember { mutableStateOf(value = false) }
+    var errorText by remember { mutableStateOf<String?>(value = null) }
 
-    var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
-    var activeDownloadId by remember { mutableStateOf<Long?>(null) }
-    var activeDownloadFile by remember { mutableStateOf<File?>(null) }
+    var availableRelease by remember { mutableStateOf<ReleaseInfo?>(value = null) }
+    var activeDownloadId by remember { mutableStateOf<Long?>(value = null) }
+    var activeDownloadFile by remember { mutableStateOf<File?>(value = null) }
+    var downloadErrorText by remember { mutableStateOf<String?>(value = null) }
 
     LaunchedEffect(Unit) {
         val currentCode = getCurrentVersionCode(context)
@@ -118,24 +125,36 @@ fun GpvQueueScreen(
     ApkDownloadListener(
         downloadId = activeDownloadId,
         targetFile = activeDownloadFile,
-        onFinished = {
-            activeDownloadId = null
-            activeDownloadFile = null
+    ) { success, message ->
+        activeDownloadId = null
+        activeDownloadFile = null
+        if (success) {
+            downloadErrorText = null
             availableRelease = null
+        } else {
+            downloadErrorText = message
         }
-    )
+    }
 
     availableRelease?.let { release ->
         UpdateAvailableDialog(
             release = release,
             currentVersionName = getCurrentVersionName(context),
             isDownloading = activeDownloadId != null,
+            errorText = downloadErrorText,
             onUpdateClick = {
-                val (id, file) = enqueueApkDownload(context, release)
-                activeDownloadId = id
-                activeDownloadFile = file
+                enqueueApkDownload(context, release)
+                    .onSuccess { pair ->
+                        downloadErrorText = null
+                        activeDownloadId = pair.first
+                        activeDownloadFile = pair.second
+                    }
+                    .onFailure { err ->
+                        downloadErrorText = err.message ?: "Не вдалося запустити завантаження"
+                    }
             },
             onDismiss = {
+                downloadErrorText = null
                 availableRelease = null
             }
         )
@@ -145,19 +164,21 @@ fun GpvQueueScreen(
         days = result.days
         fromCache = result.fromCache
         errorText = result.errorText
+        var effectiveSettings = appSettings
         if (result.days.isNotEmpty()) {
             selectedDayIndex = selectedDayIndex.coerceIn(0, result.days.lastIndex)
             val availableQueues = result.days.first().queues.keys
             val currentSaved = appSettings.selectedQueue
-            if (currentSaved != null && currentSaved !in availableQueues) {
+            if ((currentSaved != null) && (currentSaved !in availableQueues)) {
                 prefs.edit { remove(PrefsKeys.SELECTED_QUEUE) }
-                onSettingsChanged(appSettings.copy(selectedQueue = null))
+                effectiveSettings = appSettings.copy(selectedQueue = null)
+                onSettingsChanged(effectiveSettings)
             }
         } else {
             selectedDayIndex = 0
         }
         GpvWidgetProvider.updateAllWidgets(context)
-        GpvSyncWorker.updateOngoingNotificationStatus(context, appSettings, result.days)
+        GpvSyncWorker.updateOngoingNotificationStatus(context, effectiveSettings, result.days)
     }
 
     fun loadData() {
@@ -182,16 +203,33 @@ fun GpvQueueScreen(
             availableQueues = allQueues,
             settings = appSettings,
             onSettingsChanged = onSettingsChanged,
-            onBack = { showSettings = false }
-        )
+        ) { showSettings = false }
         return
     }
 
     val activeQueue = appSettings.selectedQueue
     val effectiveQueue = activeQueue ?: allQueues.firstOrNull().orEmpty()
-    val nowMinutes = remember(days, selectedDayIndex, isLoading) {
+    var nowMinutes by remember {
         val now = LocalTime.now()
-        now.hour * 60 + now.minute
+        mutableIntStateOf(now.hour * 60 + now.minute)
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val now = LocalTime.now()
+                nowMinutes = now.hour * 60 + now.minute
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30.seconds)
+            val now = LocalTime.now()
+            nowMinutes = now.hour * 60 + now.minute
+        }
     }
 
     if (!isLoading && allQueues.isNotEmpty() && activeQueue == null) {
@@ -315,9 +353,9 @@ fun GpvQueueScreen(
                     val listState = rememberLazyListState()
 
                     LaunchedEffect(timeline, selectedDayIndex, effectiveQueue) {
-                        if (selectedDayIndex == 0 && timeline.isNotEmpty()) {
-                            val activeIndex = timeline.indexOfFirst { slot ->
-                                nowMinutes in slot.startMinutes until slot.endMinutes
+                        if ((selectedDayIndex == 0) && timeline.isNotEmpty()) {
+                            val activeIndex = timeline.indexOfFirst { (startMinutes, endMinutes) ->
+                                nowMinutes in startMinutes until endMinutes
                             }
                             if (activeIndex >= 0) {
                                 listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
@@ -476,11 +514,11 @@ private fun DaySelectorRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        days.forEachIndexed { index, day ->
+        days.forEachIndexed { index, (dateTitle) ->
             val label = when (index) {
                 0 -> "Сьогодні"
                 1 -> "Завтра"
-                else -> day.dateTitle
+                else -> dateTitle
             }
             FilterChip(
                 selected = index == selectedDayIndex,

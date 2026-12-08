@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -29,16 +31,17 @@ fun SettingsScreen(
     availableQueues: List<String>,
     settings: AppSettings,
     onSettingsChanged: (AppSettings) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PrefsKeys.PREFS_NAME, Context.MODE_PRIVATE) }
-    var showCustomColors by remember { mutableStateOf(false) }
+    var showCustomColors by rememberSaveable { mutableStateOf(value = false) }
 
+    val isSystemDark = isSystemInDarkTheme()
     val isDarkEffective = when (settings.themeMode) {
         "dark" -> true
         "light" -> false
-        else -> isSystemInDarkTheme()
+        else -> isSystemDark
     }
 
     if (showCustomColors) {
@@ -48,15 +51,14 @@ fun SettingsScreen(
             onSave = { newCustom ->
                 val updated = settings.copy(
                     paletteId = "custom",
-                    customColors = newCustom
+                    customColors = newCustom,
                 )
                 saveAppSettings(context, updated)
                 onSettingsChanged(updated)
                 GpvWidgetProvider.updateAllWidgets(context)
                 showCustomColors = false
             },
-            onBack = { showCustomColors = false }
-        )
+        ) { showCustomColors = false }
         return
     }
 
@@ -147,8 +149,14 @@ fun SettingsScreen(
                                 selected = queue == settings.selectedQueue,
                                 onClick = {
                                     prefs.edit { putString(PrefsKeys.SELECTED_QUEUE, queue) }
-                                    onSettingsChanged(settings.copy(selectedQueue = queue))
+                                    val updated = settings.copy(selectedQueue = queue)
+                                    onSettingsChanged(updated)
                                     GpvWidgetProvider.updateAllWidgets(context)
+                                    GpvSyncWorker.updateOngoingNotificationStatus(
+                                        context,
+                                        updated,
+                                        loadCachedDays(File(context.filesDir, "last_gpv.html"))
+                                    )
                                 },
                                 label = { Text(queue) }
                             )
@@ -181,12 +189,27 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    themeOptions.forEach { (mode, label) ->
+                    themeOptions.forEach { option ->
+                        val mode = option.first
+                        val label = option.second
                         FilterChip(
                             selected = settings.themeMode == mode,
                             onClick = {
                                 prefs.edit { putString(PrefsKeys.THEME_MODE, mode) }
-                                onSettingsChanged(settings.copy(themeMode = mode))
+                                val updated = if (!hasSavedCustomColors(prefs)) {
+                                    val nextDark = when (mode) {
+                                        "dark" -> true
+                                        "light" -> false
+                                        else -> isSystemDark
+                                    }
+                                    settings.copy(
+                                        themeMode = mode,
+                                        customColors = defaultCalmCustomColors(nextDark)
+                                    )
+                                } else {
+                                    settings.copy(themeMode = mode)
+                                }
+                                onSettingsChanged(updated)
                                 GpvWidgetProvider.updateAllWidgets(context)
                             },
                             label = { Text(label) }
@@ -460,17 +483,18 @@ fun SettingsScreen(
                     Switch(
                         checked = settings.notifyOngoing,
                         onCheckedChange = { enable ->
+                            val cachedDays = loadCachedDays(File(context.filesDir, "last_gpv.html"))
                             if (!enable) {
                                 prefs.edit { putBoolean(PrefsKeys.NOTIFY_ONGOING, false) }
                                 val updated = settings.copy(notifyOngoing = false)
                                 onSettingsChanged(updated)
-                                GpvSyncWorker.updateOngoingNotificationStatus(context, updated, emptyList())
+                                GpvSyncWorker.updateOngoingNotificationStatus(context, updated, cachedDays)
                             } else {
                                 requestNotificationPermissionIfNeeded {
                                     prefs.edit { putBoolean(PrefsKeys.NOTIFY_ONGOING, true) }
                                     val updated = settings.copy(notifyOngoing = true)
                                     onSettingsChanged(updated)
-                                    GpvSyncWorker.updateOngoingNotificationStatus(context, updated, emptyList())
+                                    GpvSyncWorker.updateOngoingNotificationStatus(context, updated, cachedDays)
                                 }
                             }
                         }

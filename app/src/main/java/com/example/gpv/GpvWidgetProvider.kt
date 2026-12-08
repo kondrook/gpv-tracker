@@ -13,6 +13,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withSave
 import java.io.File
 import java.time.LocalTime
 import java.util.Locale
@@ -22,7 +24,7 @@ class GpvWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
-        appWidgetIds: IntArray
+        appWidgetIds: IntArray,
     ) {
         for (appWidgetId in appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId)
@@ -44,7 +46,7 @@ class GpvWidgetProvider : AppWidgetProvider() {
         fun updateAppWidget(
             context: Context,
             appWidgetManager: AppWidgetManager,
-            appWidgetId: Int
+            appWidgetId: Int,
         ) {
             val views = RemoteViews(context.packageName, R.layout.widget_gpv)
             val prefs = context.getSharedPreferences(PrefsKeys.PREFS_NAME, Context.MODE_PRIVATE)
@@ -78,11 +80,11 @@ class GpvWidgetProvider : AppWidgetProvider() {
             val cacheFile = File(context.filesDir, "last_gpv.html")
 
             val (containerBg, titleColor, statusColor) = when (settings.widgetBgStyle) {
-                "dark" -> Triple(0xFF1E293B.toInt(), 0xFFF8FAFC.toInt(), 0xFFCBD5E1.toInt())
-                "transparent" -> Triple(0x40000000.toInt(), 0xFFFFFFFF.toInt(), 0xFFE2E8F0.toInt())
-                "light" -> Triple(0xFFF8FAFC.toInt(), 0xFF0F172A.toInt(), 0xFF334155.toInt())
-                else -> Triple(0xCC1E293B.toInt(), 0xFFF8FAFC.toInt(), 0xFFCBD5E1.toInt()) // "semi"
-            }
+                "dark" -> intArrayOf(0xFF1E293B.toInt(), 0xFFF8FAFC.toInt(), 0xFFCBD5E1.toInt())
+                "transparent" -> intArrayOf(0x40000000.toInt(), 0xFFFFFFFF.toInt(), 0xFFE2E8F0.toInt())
+                "light" -> intArrayOf(0xFFF8FAFC.toInt(), 0xFF0F172A.toInt(), 0xFF334155.toInt())
+                else -> intArrayOf(0xCC1E293B.toInt(), 0xFFF8FAFC.toInt(), 0xFFCBD5E1.toInt()) // "semi"
+            }.let { colors -> Triple(colors[0], colors[1], colors[2]) }
 
             views.setInt(R.id.widget_root, "setBackgroundColor", containerBg)
             views.setTextColor(R.id.widget_title, titleColor)
@@ -99,7 +101,7 @@ class GpvWidgetProvider : AppWidgetProvider() {
                 return
             }
 
-            val days = if (cacheFile.exists()) parseHtml(cacheFile.readText()) else emptyList()
+            val days = loadCachedDays(cacheFile)
             val today = days.firstOrNull()
 
             if (today == null) {
@@ -120,9 +122,9 @@ class GpvWidgetProvider : AppWidgetProvider() {
             val extendedTimeline = buildExtendedTimeline(todayOutages, tomorrowOutages)
 
             val now = LocalTime.now()
-            val nowMinutes = now.hour * 60 + now.minute
-            val currentSlot = extendedTimeline.firstOrNull { slot ->
-                nowMinutes in slot.startMinutes until slot.endMinutes
+            val nowMinutes = (now.hour * 60) + now.minute
+            val currentSlot = extendedTimeline.firstOrNull { (startMinutes, endMinutes) ->
+                (nowMinutes in startMinutes until endMinutes)
             }
 
             views.setTextViewText(
@@ -159,7 +161,7 @@ class GpvWidgetProvider : AppWidgetProvider() {
         ): Bitmap {
             val width = 720
             val height = 148
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val bitmap = createBitmap(width, height)
             val canvas = Canvas(bitmap)
 
             val cols = 12
@@ -224,21 +226,20 @@ class GpvWidgetProvider : AppWidgetProvider() {
                 val alphaInt = if (isPastHour) (0.42f * 255).toInt() else 255
 
                 val cellRect = RectF(left, top, right, bottom)
-                val saveCount = canvas.save()
                 val clipPath = android.graphics.Path().apply {
                     addRoundRect(cellRect, radius, radius, android.graphics.Path.Direction.CW)
                 }
-                canvas.clipPath(clipPath)
+                canvas.withSave {
+                    clipPath(clipPath)
 
-                cellPaint.color = leftColor.toArgb()
-                cellPaint.alpha = alphaInt
-                canvas.drawRect(left, top, midX, bottom, cellPaint)
+                    cellPaint.color = leftColor.toArgb()
+                    cellPaint.alpha = alphaInt
+                    drawRect(left, top, midX, bottom, cellPaint)
 
-                cellPaint.color = rightColor.toArgb()
-                cellPaint.alpha = alphaInt
-                canvas.drawRect(midX, top, right, bottom, cellPaint)
-
-                canvas.restoreToCount(saveCount)
+                    cellPaint.color = rightColor.toArgb()
+                    cellPaint.alpha = alphaInt
+                    drawRect(midX, top, right, bottom, cellPaint)
+                }
 
                 if (hour == currentHour) {
                     val inset = 2f

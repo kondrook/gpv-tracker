@@ -17,7 +17,6 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="@string/app_name"
             android:theme="@style/Theme.Gpv"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -31,7 +30,6 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.example.gpv.action.REFRESH_WIDGET" />
             </intent-filter>
 
             <meta-data

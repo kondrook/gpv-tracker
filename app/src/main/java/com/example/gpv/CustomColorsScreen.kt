@@ -1,5 +1,6 @@
 package com.example.gpv
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,7 +34,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +54,7 @@ private val SwatchOptions = listOf(
     0xFFDDF3E4L, 0xFFBBF7D0L, 0xFF1B4332L, 0xFF14532DL,
     0xFFFCE8E8L, 0xFFFECACAL, 0xFF5A1818L, 0xFF7F1D1DL,
     0xFFFEF3C7L, 0xFFFDE68AL, 0xFF4A3B12L, 0xFF713F12L,
-    0xFF0026FFL, 0xFF1D4ED8L, 0xFF60A5FAL
+    0xFF0026FFL, 0xFF1D4ED8L, 0xFF60A5FAL,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,9 +63,18 @@ fun CustomColorsScreen(
     initialColors: CustomPaletteColors,
     isDarkTheme: Boolean,
     onSave: (CustomPaletteColors) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
 ) {
-    var draft by remember(initialColors) { mutableStateOf(initialColors) }
+    BackHandler(onBack = onBack)
+
+    var draft by rememberSaveable(
+        initialColors,
+        stateSaver = listSaver(
+            save = { (powerOnBg, powerOffBg, switchingBg, nowBorder) ->
+                listOf(powerOnBg, powerOffBg, switchingBg, nowBorder)
+            },
+        ) { CustomPaletteColors(it[0], it[1], it[2], it[3]) },
+    ) { mutableStateOf(initialColors) }
 
     val onTextColor = Color(
         pickContrastingTextColor(draft.powerOnBg.toInt(), darkTheme = isDarkTheme, calmStyle = true)
@@ -143,8 +154,7 @@ fun CustomColorsScreen(
             ColorPickerSection(
                 title = "Перемикання (перші 30 хв)",
                 selected = draft.switchingBg,
-                onSelect = { draft = draft.copy(switchingBg = it) }
-            )
+            ) { draft = draft.copy(switchingBg = it) }
             ColorPickerSection(
                 title = "Рамка поточної години",
                 selected = draft.nowBorder,

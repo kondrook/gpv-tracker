@@ -10,34 +10,34 @@ data class SchedulePalette(
     val switchingBg: Color,
     val switchingText: Color,
     val nowBorder: Color,
-    val mixedHalfText: Color
+    val mixedHalfText: Color,
 )
 
 fun resolveSchedulePalette(
     paletteId: String,
     darkTheme: Boolean,
-    customColors: CustomPaletteColors? = null
+    customColors: CustomPaletteColors? = null,
 ): SchedulePalette {
     if (paletteId == "custom") {
-        val c = customColors ?: defaultCalmCustomColors(darkTheme)
-        val onBgInt = c.powerOnBg.toInt()
-        val offBgInt = c.powerOffBg.toInt()
-        val swBgInt = c.switchingBg.toInt()
+        val (powerOnBg, powerOffBg, switchingBg, nowBorder) = customColors ?: defaultCalmCustomColors(darkTheme)
+        val onBgInt = powerOnBg.toInt()
+        val offBgInt = powerOffBg.toInt()
+        val swBgInt = switchingBg.toInt()
 
         return SchedulePalette(
-            powerOnBg = c.powerOnBg.toComposeColor(),
+            powerOnBg = powerOnBg.toComposeColor(),
             powerOnText = Color(
                 pickContrastingTextColor(onBgInt, darkTheme = darkTheme, calmStyle = true)
             ),
-            powerOffBg = c.powerOffBg.toComposeColor(),
+            powerOffBg = powerOffBg.toComposeColor(),
             powerOffText = Color(
                 pickContrastingTextColor(offBgInt, darkTheme = darkTheme, calmStyle = true)
             ),
-            switchingBg = c.switchingBg.toComposeColor(),
+            switchingBg = switchingBg.toComposeColor(),
             switchingText = Color(
                 pickContrastingTextColor(swBgInt, darkTheme = darkTheme, calmStyle = true)
             ),
-            nowBorder = c.nowBorder.toComposeColor(),
+            nowBorder = nowBorder.toComposeColor(),
             mixedHalfText = Color(pickMixedHalfTextColor(darkTheme = darkTheme, calmStyle = true))
         )
     }
